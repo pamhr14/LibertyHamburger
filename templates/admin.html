@@ -11,7 +11,7 @@
   <h2>Catálogo</h2>
   <div class="product-grid">
   {% for p in products %}
-    <button class="product" data-id="{{p.id}}" data-name="{{p.name}}" data-price="{{p.price}}">
+    <button type="button" class="product" data-id="{{p.id}}" data-name="{{p.name}}" data-price="{{p.price}}">
       <span class="product-cat">{{p.category}}</span>
       <strong>{{p.name}}</strong>
       <span>${{ "%.2f"|format(p.price) }}</span>
@@ -58,28 +58,123 @@
 {% endblock %}
 {% block scripts %}
 <script>
-const cart = new Map();
-const money = n => "$" + Number(n).toFixed(2);
-function renderCart(){
-  const el=document.getElementById("cart"); el.innerHTML="";
-  let total=0;
-  for(const [id,item] of cart){
-    total += item.price*item.quantity;
-    const row=document.createElement("div"); row.className="cart-row";
-    row.innerHTML=`<div><b>${item.name}</b><div class="muted">${money(item.price)} c/u</div></div>
-      <div class="qty"><button type="button" onclick="changeQty(${id},-1)">−</button><span>${item.quantity}</span><button type="button" onclick="changeQty(${id},1)">+</button></div>
-      <strong>${money(item.price*item.quantity)}</strong>
-      <button type="button" class="remove" onclick="removeItem(${id})">×</button>`;
-    el.appendChild(row);
+(() => {
+  const cart = new Map();
+  const money = value => "$" + Number(value).toFixed(2);
+
+  function renderCart() {
+    const cartElement = document.getElementById("cart");
+    cartElement.replaceChildren();
+
+    let total = 0;
+
+    for (const [id, item] of cart.entries()) {
+      const lineTotal = item.price * item.quantity;
+      total += lineTotal;
+
+      const row = document.createElement("div");
+      row.className = "cart-row";
+
+      const description = document.createElement("div");
+      const name = document.createElement("b");
+      name.textContent = item.name;
+      const unitPrice = document.createElement("div");
+      unitPrice.className = "muted";
+      unitPrice.textContent = money(item.price) + " c/u";
+      description.append(name, unitPrice);
+
+      const quantity = document.createElement("div");
+      quantity.className = "qty";
+
+      const decrease = document.createElement("button");
+      decrease.type = "button";
+      decrease.textContent = "−";
+      decrease.dataset.action = "decrease";
+      decrease.dataset.id = id;
+      decrease.setAttribute("aria-label", "Disminuir cantidad");
+
+      const count = document.createElement("span");
+      count.textContent = String(item.quantity);
+
+      const increase = document.createElement("button");
+      increase.type = "button";
+      increase.textContent = "+";
+      increase.dataset.action = "increase";
+      increase.dataset.id = id;
+      increase.setAttribute("aria-label", "Aumentar cantidad");
+
+      quantity.append(decrease, count, increase);
+
+      const subtotal = document.createElement("strong");
+      subtotal.textContent = money(lineTotal);
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "remove";
+      remove.textContent = "×";
+      remove.dataset.action = "remove";
+      remove.dataset.id = id;
+      remove.setAttribute("aria-label", "Eliminar producto");
+
+      row.append(description, quantity, subtotal, remove);
+      cartElement.appendChild(row);
+    }
+
+    document.getElementById("total").textContent = money(total);
+    document.getElementById("submit-order").disabled = cart.size === 0;
+    document.getElementById("items_json").value =
+      JSON.stringify(Array.from(cart.values()));
   }
-  document.getElementById("total").textContent=money(total);
-  document.getElementById("submit-order").disabled=cart.size===0;
-  document.getElementById("items_json").value=JSON.stringify([...cart.values()]);
-}
-function add(id,name,price){ if(!cart.has(id)) cart.set(id,{product_id:id,name,price:Number(price),quantity:1,notes:""}); else cart.get(id).quantity++; renderCart(); }
-function changeQty(id,d){let x=cart.get(id); x.quantity=Math.max(1,Math.min(99,x.quantity+d)); renderCart();}
-function removeItem(id){cart.delete(id);renderCart();}
-document.querySelectorAll(".product").forEach(b=>b.addEventListener("click",()=>add(b.dataset.id,b.dataset.name,b.dataset.price)));
-renderCart();
+
+  function addProduct(button) {
+    const id = String(button.dataset.id);
+    const existing = cart.get(id);
+
+    if (existing) {
+      existing.quantity = Math.min(99, existing.quantity + 1);
+    } else {
+      cart.set(id, {
+        product_id: Number(id),
+        name: button.dataset.name,
+        price: Number(button.dataset.price),
+        quantity: 1,
+        notes: ""
+      });
+    }
+
+    renderCart();
+  }
+
+  document.addEventListener("click", event => {
+    const productButton = event.target.closest(".product");
+    if (productButton) {
+      addProduct(productButton);
+      return;
+    }
+
+    const actionButton = event.target.closest("[data-action]");
+    if (!actionButton) return;
+
+    const id = String(actionButton.dataset.id);
+    const item = cart.get(id);
+    if (!item) return;
+
+    switch (actionButton.dataset.action) {
+      case "increase":
+        item.quantity = Math.min(99, item.quantity + 1);
+        break;
+      case "decrease":
+        item.quantity = Math.max(1, item.quantity - 1);
+        break;
+      case "remove":
+        cart.delete(id);
+        break;
+    }
+
+    renderCart();
+  });
+
+  renderCart();
+})();
 </script>
 {% endblock %}
