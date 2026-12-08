@@ -37,8 +37,8 @@ class DBConnection:
     def executemany(self, sql, seq):
         if self.postgres:
             with self.raw.cursor() as cur:
-             cur.executemany(self._sql(sql), seq)
-             return cur.rowcount
+                cur.executemany(self._sql(sql), seq)
+                return cur.rowcount
 
         return self.raw.executemany(self._sql(sql), seq)
 
@@ -260,13 +260,18 @@ def create_order():
             clean.append((p, qty, str(item.get("notes", "")).strip()[:200]))
 
         folio = "AM-%06d" % (conn.execute("SELECT COALESCE(MAX(id),0)+1 FROM orders").fetchone()[0])
+        insert_order_sql = """INSERT INTO orders(
+            folio,payment,total,status,notes,created_at,created_by
+        ) VALUES(?,?,?,?,?,?,?)"""
+        if conn.postgres:
+            insert_order_sql += " RETURNING id"
+
         cursor = conn.execute(
-            """INSERT INTO orders(folio,payment,total,status,notes,created_at,created_by)
-               VALUES(?,?,?,?,?,?,?)""",
+            insert_order_sql,
             (folio, payment, round(total, 2), "Pendiente",
              request.form.get("order_notes", "").strip()[:300], now(), session["user_id"])
         )
-        order_id = cursor.lastrowid
+        order_id = cursor.fetchone()["id"] if conn.postgres else cursor.lastrowid
         conn.executemany(
             """INSERT INTO order_items(order_id,product_id,product_name,unit_price,quantity,notes)
                VALUES(?,?,?,?,?,?)""",
@@ -397,10 +402,20 @@ def history():
 
 @app.get("/health")
 def health():
-    conn = db()
-    conn.execute("SELECT 1").fetchone()
-    conn.close()
-    return {"status": "ok", "database": "postgresql" if app.config.get("DATABASE_URL", "").strip() else "sqlite"}
+    database_type = "postgresql" if app.config.get("DATABASE_URL", "").strip() else "sqlite"
+    conn = None
+    try:
+        conn = db()
+        # Comprueba tanto la conexión como la existencia de las tablas esenciales.
+        for table in ("users", "products", "orders", "order_items"):
+            conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+        return {"status": "ok", "database": database_type, "schema": "ok"}
+    except Exception:
+        app.logger.exception("Health check failed: database schema is unavailable")
+        return {"status": "error", "database": database_type, "schema": "unavailable"}, 503
+    finally:
+        if conn is not None:
+            conn.close()
 
 if __name__ == "__main__":
     init_db()
