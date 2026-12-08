@@ -37,8 +37,8 @@ class DBConnection:
     def executemany(self, sql, seq):
         if self.postgres:
             with self.raw.cursor() as cur:
-                cur.executemany(self._sql(sql), seq)
-                return cur.rowcount
+             cur.executemany(self._sql(sql), seq)
+             return cur.rowcount
 
         return self.raw.executemany(self._sql(sql), seq)
 
@@ -74,20 +74,21 @@ PAYMENTS = {"Efectivo", "Tarjeta", "Transferencia"}
 ROLES = {"admin", "cocina"}
 STATUS = {"Pendiente", "En preparación", "Lista", "Entregada"}
 
+# Cada producto necesita un código propio: la columna products.code es UNIQUE.
 PRODUCTS = [
-    ("burger", "Liberty Classic", "Hamburguesa", 129, "Carne de res, queso americano, lechuga, tomate, cebolla y salsa especial."),
-    ("burger", "Route 66 BBQ", "Hamburguesa", 149, "Carne de res, queso cheddar, tocino y salsa BBQ."),
-    ("burger", "Stars & Stripes", "Hamburguesa", 159, "Doble carne, doble queso americano, pepinillos y salsa de la casa."),
-    ("burger", "Nashville Chicken", "Hamburguesa", 139, "Pollo crujiente, coleslaw y salsa picante estilo Nashville."),
-    ("side", "Freedom Fries", "Complemento", 59, "Papas crujientes estilo diner."),
-    ("side", "Onion Rings", "Complemento", 69, "Aros de cebolla crujientes."),
-    ("side", "Coleslaw", "Complemento", 49, "Ensalada cremosa de col."),
-    ("extra", "Extra de queso", "Extra", 20, "Queso americano adicional."),
-    ("extra", "Extra de tocino", "Extra", 30, "Tocino crujiente adicional."),
-    ("extra", "Jalapeños", "Extra", 15, "Jalapeños en rodajas."),
-    ("drink", "Classic Cola", "Bebida", 39, "Refresco de cola de 355 ml."),
-    ("drink", "Root Beer", "Bebida", 39, "Refresco de raíz de 355 ml."),
-    ("drink", "Lemonade", "Bebida", 45, "Limonada de 355 ml."),
+    ("burger-classic", "Liberty Classic", "Hamburguesa", 129, "Carne de res, queso americano, lechuga, tomate, cebolla y salsa especial."),
+    ("burger-route66-bbq", "Route 66 BBQ", "Hamburguesa", 149, "Carne de res, queso cheddar, tocino y salsa BBQ."),
+    ("burger-stars-stripes", "Stars & Stripes", "Hamburguesa", 159, "Doble carne, doble queso americano, pepinillos y salsa de la casa."),
+    ("burger-nashville-chicken", "Nashville Chicken", "Hamburguesa", 139, "Pollo crujiente, coleslaw y salsa picante estilo Nashville."),
+    ("side-freedom-fries", "Freedom Fries", "Complemento", 59, "Papas crujientes estilo diner."),
+    ("side-onion-rings", "Onion Rings", "Complemento", 69, "Aros de cebolla crujientes."),
+    ("side-coleslaw", "Coleslaw", "Complemento", 49, "Ensalada cremosa de col."),
+    ("extra-cheese", "Extra de queso", "Extra", 20, "Queso americano adicional."),
+    ("extra-bacon", "Extra de tocino", "Extra", 30, "Tocino crujiente adicional."),
+    ("extra-jalapenos", "Jalapeños", "Extra", 15, "Jalapeños en rodajas."),
+    ("drink-classic-cola", "Classic Cola", "Bebida", 39, "Refresco de cola de 355 ml."),
+    ("drink-root-beer", "Root Beer", "Bebida", 39, "Refresco de raíz de 355 ml."),
+    ("drink-lemonade", "Lemonade", "Bebida", 45, "Limonada de 355 ml."),
 ]
 
 
@@ -141,16 +142,34 @@ def init_db():
     """]
     for statement in statements:
         conn.execute(statement)
-    if conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"] == 0:
-        conn.executemany("INSERT INTO users(username,password,role) VALUES(?,?,?)", [
+    # Semillas idempotentes: pueden ejecutarse en cada arranque sin duplicar datos.
+    conn.executemany(
+        "INSERT INTO users(username,password,role) VALUES(?,?,?) ON CONFLICT(username) DO NOTHING",
+        [
             ("admin", "admin123", "admin"),
             ("cocina", "cocina123", "cocina"),
-        ])
-    if conn.execute("SELECT COUNT(*) AS n FROM products").fetchone()["n"] == 0:
-        conn.executemany(
-            "INSERT INTO products(code,name,category,price,description) VALUES(?,?,?,?,?)",
-            PRODUCTS
+        ],
+    )
+
+    # Migra los códigos antiguos (que eran categorías repetidas) sin borrar productos
+    # ni cambiar sus IDs, para conservar las referencias existentes en order_items.
+    for code, name, category, price, description in PRODUCTS:
+        legacy_code = {
+            "Hamburguesa": "burger",
+            "Complemento": "side",
+            "Extra": "extra",
+            "Bebida": "drink",
+        }[category]
+        conn.execute(
+            "UPDATE products SET code=? WHERE code=? AND name=?",
+            (code, legacy_code, name),
         )
+
+    conn.executemany(
+        "INSERT INTO products(code,name,category,price,description) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(code) DO NOTHING",
+        PRODUCTS,
+    )
     conn.commit()
     conn.close()
 
@@ -260,18 +279,13 @@ def create_order():
             clean.append((p, qty, str(item.get("notes", "")).strip()[:200]))
 
         folio = "AM-%06d" % (conn.execute("SELECT COALESCE(MAX(id),0)+1 FROM orders").fetchone()[0])
-        insert_order_sql = """INSERT INTO orders(
-            folio,payment,total,status,notes,created_at,created_by
-        ) VALUES(?,?,?,?,?,?,?)"""
-        if conn.postgres:
-            insert_order_sql += " RETURNING id"
-
         cursor = conn.execute(
-            insert_order_sql,
+            """INSERT INTO orders(folio,payment,total,status,notes,created_at,created_by)
+               VALUES(?,?,?,?,?,?,?) RETURNING id""",
             (folio, payment, round(total, 2), "Pendiente",
              request.form.get("order_notes", "").strip()[:300], now(), session["user_id"])
         )
-        order_id = cursor.fetchone()["id"] if conn.postgres else cursor.lastrowid
+        order_id = cursor.fetchone()["id"]
         conn.executemany(
             """INSERT INTO order_items(order_id,product_id,product_name,unit_price,quantity,notes)
                VALUES(?,?,?,?,?,?)""",
@@ -402,20 +416,18 @@ def history():
 
 @app.get("/health")
 def health():
-    database_type = "postgresql" if app.config.get("DATABASE_URL", "").strip() else "sqlite"
-    conn = None
+    conn = db()
     try:
-        conn = db()
-        # Comprueba tanto la conexión como la existencia de las tablas esenciales.
+        conn.execute("SELECT 1").fetchone()
         for table in ("users", "products", "orders", "order_items"):
             conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
-        return {"status": "ok", "database": database_type, "schema": "ok"}
-    except Exception:
-        app.logger.exception("Health check failed: database schema is unavailable")
-        return {"status": "error", "database": database_type, "schema": "unavailable"}, 503
     finally:
-        if conn is not None:
-            conn.close()
+        conn.close()
+    return {
+        "status": "ok",
+        "database": "postgresql" if app.config.get("DATABASE_URL", "").strip() else "sqlite",
+        "schema": "ok",
+    }
 
 if __name__ == "__main__":
     init_db()
