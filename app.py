@@ -406,11 +406,13 @@ def history():
     day_expr = "DATE(created_at::timestamp)" if conn.postgres else "date(created_at)"
     sum_expr = "ROUND(SUM(total)::numeric, 2)" if conn.postgres else "ROUND(SUM(total),2)"
     by_day = conn.execute(
-        f"""SELECT {day_expr} day, COUNT(*) orders, {sum_expr} total
+        f"""SELECT {day_expr} AS sales_day,
+                  COUNT(*) AS order_count,
+                  {sum_expr} AS daily_total
            FROM orders WHERE 1=1""" +
         ((" AND DATE(created_at::timestamp)>=DATE(%s)" if conn.postgres else " AND date(created_at)>=date(?)") if start else "") +
         ((" AND DATE(created_at::timestamp)<=DATE(%s)" if conn.postgres else " AND date(created_at)<=date(?)") if end else "") +
-        f" GROUP BY {day_expr} ORDER BY day DESC",
+        f" GROUP BY {day_expr} ORDER BY sales_day DESC",
         ([start] if start else []) + ([end] if end else [])
     ).fetchall()
     conn.close()
