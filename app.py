@@ -33,13 +33,15 @@ class DBConnection:
         return self.raw.execute(self._sql(sql), params)
 
     
+
     def executemany(self, sql, seq):
         if self.postgres:
             with self.raw.cursor() as cur:
-                cur.executemany(self._sql(sql), seq)
-                return cur.rowcount
-    
+             cur.executemany(self._sql(sql), seq)
+             return cur.rowcount
+
         return self.raw.executemany(self._sql(sql), seq)
+
 
     def commit(self):
         return self.raw.commit()
