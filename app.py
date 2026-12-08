@@ -278,7 +278,10 @@ def create_order():
             total += line_total
             clean.append((p, qty, str(item.get("notes", "")).strip()[:200]))
 
-        folio = "AM-%06d" % (conn.execute("SELECT COALESCE(MAX(id),0)+1 FROM orders").fetchone()[0])
+        next_id = conn.execute(
+            "SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM orders"
+        ).fetchone()["next_id"]
+        folio = f"AM-{next_id:06d}"
         cursor = conn.execute(
             """INSERT INTO orders(folio,payment,total,status,notes,created_at,created_by)
                VALUES(?,?,?,?,?,?,?) RETURNING id""",
